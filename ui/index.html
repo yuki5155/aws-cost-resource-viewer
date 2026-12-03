@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Cost & Resource Viewer</title>
+<style>
+  :root {
+    --bg: #f5f7fa; --panel: #ffffff; --text: #1b2330; --muted: #677388; --line: #e2e6ec; --accent: #2f6fe4;
+    --ok: #1f9d55; --ok-bg: #e2f5e9; --warn: #b7791f; --warn-bg: #fdf2d8; --bad: #c53030; --bad-bg: #fde3e3;
+    --c1: #4c8df6; --c2: #f59e0b; --c3: #10b981; --c4: #ef4444; --c5: #8b5cf6; --c6: #06b6d4; --c7: #ec4899; --c8: #94a3b8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10141b; --panel: #181e27; --text: #e5e9f0; --muted: #8b95a8; --line: #2a313d; --accent: #6aa4ff;
+      --ok: #48bb78; --ok-bg: #173826; --warn: #ecc94b; --warn-bg: #3a3116; --bad: #fc8181; --bad-bg: #3d1d1d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  select, button, input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  .muted { color: var(--muted); }
+  .spacer { flex: 1; }
+  nav { display: flex; gap: 4px; padding: 10px 20px 0; }
+  nav button { border: none; background: none; padding: 8px 14px; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); }
+  nav button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 16px 20px 40px; }
+  .tab { display: none; }
+  .tab.active { display: block; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 16px; }
+  .card, section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  .card .label { color: var(--muted); font-size: 12px; }
+  .card .value { font-size: 22px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card .detail { color: var(--muted); font-size: 12px; }
+  h2 { font-size: 14px; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+  .s-ok { color: var(--ok); background: var(--ok-bg); } .s-warn { color: var(--warn); background: var(--warn-bg); } .s-bad { color: var(--bad); background: var(--bad-bg); }
+  .s-idle { color: var(--muted); background: var(--bg); }
+  .error { color: var(--bad); white-space: pre-wrap; font-size: 13px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .share { display: inline-block; height: 8px; border-radius: 4px; background: var(--c1); vertical-align: middle; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  svg .grid-line { stroke: var(--line); }
+  svg rect:hover, svg path:hover { opacity: .8; }
+  details.regions { position: relative; }
+  details.regions summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  details.regions .box { position: absolute; right: 0; top: 34px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; width: 300px; max-height: 360px; overflow: auto; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+  details.regions label { display: block; font-size: 13px; }
+  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } header, main, nav { padding-left: 12px; padding-right: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>AWS Cost & Resource Viewer</h1>
+  <label class="muted">Profile <select id="profile"></select></label>
+  <span id="identity" class="muted"></span>
+  <span class="spacer"></span>
+  <details class="regions" id="regions-box">
+    <summary id="regions-summary">Regions: all enabled</summary>
+    <div class="box">
+      <div class="toolbar"><button id="regions-all">All enabled</button><button id="regions-none">Clear</button></div>
+      <div id="regions-list" class="muted">Loading…</div>
+    </div>
+  </details>
+  <button id="refresh-resources">Refresh resources</button>
+  <button id="refresh-costs" class="primary" title="Cost Explorer bills each API request (3 requests per refresh)">Refresh costs (~$0.03)</button>
+</header>
+<nav>
+  <button data-tab="overview" class="active">Overview</button>
+  <button data-tab="services">Services</button>
+  <button data-tab="resources">Resources</button>
+  <button data-tab="findings">Findings <span id="findings-count"></span></button>
+</nav>
+<main>
+  <div class="tab active" id="tab-overview">
+    <div class="cards" id="kpis"></div>
+    <div class="grid">
+      <section class="wide"><h2>Daily cost (last 30 days, by service)</h2><div id="daily-chart" class="empty">Loading…</div><div id="daily-legend" class="legend"></div></section>
+      <section><h2>Monthly cost</h2><div id="monthly-chart" class="empty">Loading…</div></section>
+      <section><h2>Month to date by service</h2><div id="donut" class="empty">Loading…</div></section>
+    </div>
+    <p class="muted" id="cost-meta"></p>
+  </div>
+
+  <div class="tab" id="tab-services">
+    <section><div id="services-table" class="scroll empty">Loading…</div></section>
+  </div>
+
+  <div class="tab" id="tab-resources">
+    <div class="cards" id="resource-cards"></div>
+    <div class="toolbar"><label class="muted">Region <select id="region-filter"><option value="">All</option></select></label><span id="resource-meta" class="muted"></span></div>
+    <div id="resource-tables"></div>
+  </div>
+
+  <div class="tab" id="tab-findings">
+    <section style="margin-bottom:16px"><h2>Findings</h2><p class="muted">Simple rules for resources that commonly cost money without doing work. Review before deleting anything.</p><div id="findings-table" class="scroll"></div></section>
+    <section><h2>Scan errors</h2><p class="muted">Usually missing read permissions or regions that are not enabled.</p><div id="errors-table" class="scroll"></div></section>
+  </div>
+</main>
+
+<script>
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const pill = (t, cls) => `<span class="pill ${cls}">${esc(t)}</span>`;
+const COLORS = ['--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--c7', '--c8'].map((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim());
+const TOP_N = 7;
+const store = {
+  get: (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+let currency = 'USD';
+const money = (v, digits = 2) => v == null ? '–' : new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v);
+const when = (iso) => iso ? new Date(iso).toLocaleString() : '–';
+const profile = () => $('profile').value || null;
+
+// ---------- tabs ----------
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
+  store.set('tab', b.dataset.tab);
+}));
+
+// ---------- charts (plain SVG) ----------
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v)), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+function axis(w, h, pad, max) {
+  let s = '';
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + (h - pad.t - pad.b) * (1 - i / 4);
+    s += `<line class="grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}"/><text x="${pad.l - 6}" y="${y + 4}" text-anchor="end">${esc(money(max * i / 4, max < 10 ? 2 : 0))}</text>`;
+  }
+  return s;
+}
+function stackedBars(el, labels, series, { height = 260, labelEvery = 1, hatchLast = false } = {}) {
+  const w = Math.max(el.clientWidth, 320), h = height, pad = { t: 10, r: 10, b: 26, l: 64 };
+  const totals = labels.map((_, i) => series.reduce((a, s) => a + Math.max(0, s.values[i] || 0), 0));
+  const max = niceMax(Math.max(...totals, 0));
+  const bw = (w - pad.l - pad.r) / labels.length;
+  let svg = `<svg width="${w}" height="${h}" role="img">` + axis(w, h, pad, max);
+  labels.forEach((lab, i) => {
+    let y = h - pad.b;
+    series.forEach((s) => {
+      const v = Math.max(0, s.values[i] || 0);
+      const bh = (h - pad.t - pad.b) * v / max;
+      if (bh > 0) {
+        y -= bh;
+        const op = hatchLast && i === labels.length - 1 ? ' fill-opacity="0.55"' : '';
+        svg += `<rect x="${pad.l + i * bw + bw * 0.12}" y="${y}" width="${bw * 0.76}" height="${bh}" fill="${s.color}"${op}><title>${esc(lab)} · ${esc(s.name)}: ${esc(money(v))}</title></rect>`;
+      }
+    });
+    if (i % labelEvery === 0 || i === labels.length - 1) svg += `<text x="${pad.l + i * bw + bw / 2}" y="${h - 8}" text-anchor="middle">${esc(lab)}</text>`;
+  });
+  el.classList.remove('empty');
+  el.innerHTML = svg + '</svg>';
+}
+function donut(el, items) {
+  const total = items.reduce((a, x) => a + Math.max(0, x.value), 0);
+  if (total <= 0) { el.className = 'empty'; el.textContent = 'No cost this month yet'; return; }
+  const size = 200, r = 80, ri = 50, cx = size / 2, cy = size / 2;
+  let a0 = -Math.PI / 2, svg = `<svg width="${size}" height="${size}" role="img">`;
+  items.forEach((x) => {
+    const frac = Math.max(0, x.value) / total;
+    if (frac <= 0) return;
+    const a1 = a0 + frac * Math.PI * 2 - (frac === 1 ? 1e-4 : 0), large = a1 - a0 > Math.PI ? 1 : 0;
+    const p = (a, rr) => `${cx + rr * Math.cos(a)},${cy + rr * Math.sin(a)}`;
+    svg += `<path d="M${p(a0, r)} A${r},${r} 0 ${large} 1 ${p(a1, r)} L${p(a1, ri)} A${ri},${ri} 0 ${large} 0 ${p(a0, ri)} Z" fill="${x.color}"><title>${esc(x.name)}: ${esc(money(x.value))} (${(frac * 100).toFixed(1)}%)</title></path>`;
+    a0 = a1;
+  });
+  svg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" style="font-size:13px;font-weight:600;fill:var(--text)">${esc(money(total, 0))}</text></svg>`;
+  el.className = '';
+  el.innerHTML = `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">${svg}<div class="legend" style="flex-direction:column">${items.map((x) => `<span><i style="background:${x.color}"></i>${esc(x.name)} · ${esc(money(x.value))}</span>`).join('')}</div></div>`;
+}
+// Top N services by total + "Other", with stable colors.
+function topServices(serviceTotals) {
+  const top = Object.entries(serviceTotals).sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, TOP_N);
+  return { top, color: (name) => name === 'Other' || !top.includes(name) ? COLORS[7] : COLORS[top.indexOf(name) % 7] };
+}
+function seriesFor(names, topNames, color, buckets) {
+  return names.map((n) => ({
+    name: n, color: color(n),
+    values: buckets.map((b) => n === 'Other'
+      ? Object.entries(b.by_service).filter(([k]) => !topNames.includes(k)).reduce((a, [, v]) => a + v, 0)
+      : (b.by_service[n] || 0)),
+  }));
+}
+
+// ---------- costs ----------
+let costData = null;
+function renderCosts(c) {
+  const r = c.data;
+  currency = r.currency || 'USD';
+  const top = r.services[0];
+  $('kpis').innerHTML = [
+    ['Month to date', money(r.month_to_date), esc(r.metric)],
+    ['Forecast (month end)', r.forecast_month_end == null ? '–' : money(r.forecast_month_end), r.forecast_month_end == null ? 'Not enough history yet' : 'Actual + Cost Explorer forecast'],
+    ['Last month', money(r.last_month), ''],
+    ['Top service (MTD)', top ? esc(top.name) : '–', top ? money(top.month_to_date) : ''],
+  ].map(([l, v, d]) => `<div class="card"><div class="label">${l}</div><div class="value" style="${l.startsWith('Top') ? 'font-size:15px' : ''}">${v}</div><div class="detail">${d}</div></div>`).join('');
+
+  const totals = {};
+  r.daily.forEach((d) => Object.entries(d.by_service).forEach(([k, v]) => { totals[k] = (totals[k] || 0) + v; }));
+  r.monthly.forEach((m) => Object.entries(m.by_service).forEach(([k, v]) => { totals[k] = (totals[k] || 0) + v * 1e-6; }));
+  const { top: topNames, color } = topServices(totals);
+  const names = [...topNames, ...(Object.keys(totals).length > topNames.length ? ['Other'] : [])];
+
+  if (r.daily.length) {
+    const series = seriesFor(names, topNames, color, r.daily);
+    const labels = r.daily.map((d) => d.date.slice(5));
+    stackedBars($('daily-chart'), labels, series, { labelEvery: Math.ceil(labels.length / 10), hatchLast: true });
+    $('daily-legend').innerHTML = series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('');
+  } else { $('daily-chart').textContent = 'No data'; }
+
+  if (r.monthly.length) {
+    stackedBars($('monthly-chart'), r.monthly.map((m) => m.month + (m.partial ? '*' : '')), seriesFor(names, topNames, color, r.monthly),
+      { height: 220, hatchLast: r.monthly.at(-1)?.partial });
+  } else { $('monthly-chart').textContent = 'No data'; }
+
+  const mtd = r.services.filter((s) => s.month_to_date > 0);
+  const dTop = mtd.slice(0, TOP_N).map((s) => ({ name: s.name, value: s.month_to_date, color: color(s.name) }));
+  const rest = mtd.slice(TOP_N).reduce((a, s) => a + s.month_to_date, 0);
+  donut($('donut'), rest > 0 ? [...dTop, { name: 'Other', value: rest, color: COLORS[7] }] : dTop);
+
+  const sum = r.month_to_date || 1;
+  $('services-table').classList.remove('empty');
+  $('services-table').innerHTML = r.services.length ? `<table><thead><tr><th>Service</th><th class="num">Month to date</th><th class="num">Last month</th><th class="num">Share (MTD)</th></tr></thead><tbody>${
+    r.services.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${money(s.month_to_date)}</td><td class="num">${money(s.last_month)}</td>
+      <td class="num"><span class="share" style="width:${Math.max(0, Math.min(100, s.month_to_date / sum * 100)) * 1.2}px"></span> ${(s.month_to_date / sum * 100).toFixed(1)}%</td></tr>`).join('')
+  }</tbody></table>` : '<div class="empty">No cost data</div>';
+  $('cost-meta').textContent = `Costs ${c.from_cache ? 'from cache' : 'fetched'} at ${when(c.saved_at)} · dates are UTC · * = month to date`;
+}
+async function loadCosts(force = false) {
+  const btn = $('refresh-costs');
+  btn.disabled = true;
+  try {
+    costData = await invoke('get_costs', { profile: profile(), force });
+    renderCosts(costData);
+  } catch (e) {
+    ['daily-chart', 'monthly-chart', 'donut'].forEach((id) => { $(id).className = 'error'; $(id).textContent = String(e); });
+    $('kpis').innerHTML = '';
+  } finally { btn.disabled = false; }
+}
+
+// ---------- resources ----------
+let resourceData = null;
+const RESOURCE_TABLES = [
+  ['instances', 'EC2 instances', ['region', 'id', 'name', 'state', 'instance_type', 'platform', 'public_ip', 'launch_time']],
+  ['volumes', 'EBS volumes', ['region', 'id', 'size_gb', 'volume_type', 'state', 'attached_to']],
+  ['addresses', 'Elastic IPs', ['region', 'public_ip', 'allocation_id', 'associated', 'instance_id']],
+  ['nat_gateways', 'NAT gateways', ['region', 'id', 'state', 'vpc_id']],
+  ['buckets', 'S3 buckets', ['region', 'name', 'created']],
+  ['functions', 'Lambda functions', ['region', 'name', 'runtime', 'memory_mb', 'last_modified']],
+  ['databases', 'RDS instances', ['region', 'id', 'engine', 'class', 'status', 'storage_gb', 'multi_az']],
+];
+function stateCls(v) { return { running: 's-ok', available: 's-ok', 'in-use': 's-ok', stopped: 's-warn', pending: 's-warn', stopping: 's-warn' }[v] || 's-idle'; }
+function renderResources(c) {
+  const r = c.data, filter = $('region-filter').value;
+  const regions = new Set();
+  RESOURCE_TABLES.forEach(([k]) => r[k].forEach((x) => x.region && regions.add(x.region)));
+  $('region-filter').innerHTML = '<option value="">All</option>' + [...regions].sort().map((x) => `<option ${x === filter ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const rows = (k) => r[k].filter((x) => !filter || x.region === filter);
+  $('resource-cards').innerHTML = RESOURCE_TABLES.map(([k, title]) => `<div class="card"><div class="label">${title}</div><div class="value">${rows(k).length}</div></div>`).join('');
+  $('resource-tables').innerHTML = RESOURCE_TABLES.map(([k, title, cols]) => {
+    const list = rows(k);
+    if (!list.length) return '';
+    return `<section style="margin-bottom:16px"><h2>${title} <span class="muted">(${list.length})</span></h2><div class="scroll"><table><thead><tr>${cols.map((c) => `<th class="${typeof list[0][c] === 'number' ? 'num' : ''}">${esc(c.replace(/_/g, ' '))}</th>`).join('')}</tr></thead><tbody>${
+      list.map((x) => `<tr>${cols.map((c) => {
+        const v = x[c];
+        if (c === 'state' || c === 'status') return `<td>${pill(v ?? '–', stateCls(v))}</td>`;
+        if (typeof v === 'boolean') return `<td>${v ? 'yes' : 'no'}</td>`;
+        return `<td class="${typeof v === 'number' ? 'num' : ''}">${esc(v ?? '–')}</td>`;
+      }).join('')}</tr>`).join('')
+    }</tbody></table></div></section>`;
+  }).join('') || '<div class="empty">No resources found in the scanned regions</div>';
+  $('resource-meta').textContent = `${r.regions_scanned.length} regions · ${c.from_cache ? 'from cache' : 'scanned'} at ${when(c.saved_at)}`;
+
+  const warn = r.findings.filter((f) => f.severity === 'warn').length;
+  $('findings-count').innerHTML = r.findings.length ? pill(r.findings.length, warn ? 's-warn' : 's-idle') : '';
+  $('findings-table').innerHTML = r.findings.length ? `<table><thead><tr><th></th><th>Finding</th><th>Region</th><th>Resource</th><th>Detail</th></tr></thead><tbody>${
+    r.findings.map((f) => `<tr><td>${pill(f.severity, f.severity === 'warn' ? 's-warn' : 's-idle')}</td><td>${esc(f.kind)}</td><td>${esc(f.region)}</td><td>${esc(f.resource)}</td><td class="muted">${esc(f.detail)}</td></tr>`).join('')
+  }</tbody></table>` : '<div class="empty">Nothing flagged</div>';
+  $('errors-table').innerHTML = r.errors.length ? `<table><thead><tr><th>Region</th><th>Service</th><th>Message</th></tr></thead><tbody>${
+    r.errors.map((e) => `<tr><td>${esc(e.region)}</td><td>${esc(e.service)}</td><td class="muted" style="white-space:normal">${esc(e.message)}</td></tr>`).join('')
+  }</tbody></table>` : '<div class="empty">No errors</div>';
+}
+async function loadResources(force = false) {
+  const btn = $('refresh-resources');
+  btn.disabled = true; btn.textContent = 'Scanning…';
+  try {
+    resourceData = await invoke('get_resources', { profile: profile(), regions: selectedRegions(), force });
+    renderResources(resourceData);
+  } catch (e) {
+    $('resource-tables').innerHTML = `<div class="error">${esc(e)}</div>`;
+  } finally { btn.disabled = false; btn.textContent = 'Refresh resources'; }
+}
+$('region-filter').addEventListener('change', () => resourceData && renderResources(resourceData));
+
+// ---------- region scope ----------
+const regionKey = () => 'regions:' + (profile() || '');
+function selectedRegions() { return store.get(regionKey(), []); }
+function updateRegionSummary() {
+  const sel = selectedRegions();
+  $('regions-summary').textContent = sel.length ? `Regions: ${sel.length} selected` : 'Regions: all enabled';
+}
+async function loadRegions() {
+  updateRegionSummary();
+  try {
+    const all = await invoke('list_regions', { profile: profile() });
+    const sel = new Set(selectedRegions());
+    $('regions-list').innerHTML = all.map((r) => `<label><input type="checkbox" value="${esc(r)}" ${sel.has(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('');
+    $('regions-list').querySelectorAll('input').forEach((cb) => cb.addEventListener('change', () => {
+      store.set(regionKey(), [...$('regions-list').querySelectorAll('input:checked')].map((x) => x.value));
+      updateRegionSummary();
+    }));
+  } catch (e) { $('regions-list').innerHTML = `<span class="error">${esc(e)}</span>`; }
+}
+$('regions-all').addEventListener('click', () => { store.set(regionKey(), []); loadRegions(); });
+$('regions-none').addEventListener('click', () => { store.set(regionKey(), []); $('regions-list').querySelectorAll('input').forEach((x) => { x.checked = false; }); updateRegionSummary(); });
+
+// ---------- profile / identity ----------
+async function loadIdentity() {
+  $('identity').textContent = 'Checking credentials…';
+  try {
+    const id = await invoke('identity', { profile: profile() });
+    $('identity').textContent = `Account ${id.account} · ${id.region}`;
+    $('identity').title = id.arn;
+  } catch (e) { $('identity').innerHTML = `<span class="error">${esc(String(e).slice(0, 160))}</span>`; }
+}
+async function loadAll() {
+  store.set('profile', profile());
+  await Promise.all([loadIdentity(), loadRegions()]);
+  await Promise.all([loadCosts(false), loadResources(false)]);
+}
+async function init() {
+  const profiles = await invoke('list_profiles');
+  const saved = store.get('profile', null);
+  $('profile').innerHTML = (profiles.length ? '' : '<option value="">(default chain)</option>') +
+    profiles.map((p) => `<option ${p === saved ? 'selected' : ''}>${esc(p)}</option>`).join('');
+  $('profile').addEventListener('change', loadAll);
+  $('refresh-costs').addEventListener('click', () => loadCosts(true));
+  $('refresh-resources').addEventListener('click', () => loadResources(true));
+  document.querySelector(`nav button[data-tab="${store.get('tab', 'overview')}"]`)?.click();
+  let t;
+  window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => costData && renderCosts(costData), 150); });
+  loadAll();
+}
+init();
+</script>
+</body>
+</html>
