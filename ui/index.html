@@ -33,7 +33,7 @@
   .tab { display: none; }
   .tab.active { display: block; }
   .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
-  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 16px; }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 16px; }
   .card, section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
   section.wide { grid-column: 1 / -1; }
   .card .label { color: var(--muted); font-size: 12px; }
@@ -89,9 +89,9 @@
 <main>
   <div class="tab active" id="tab-overview">
     <div class="cards" id="kpis"></div>
+    <section style="margin-bottom:16px"><h2>Daily cost (last 30 days, by service)</h2><div id="daily-chart" class="empty">Loading…</div><div id="daily-legend" class="legend"></div></section>
     <div class="grid">
-      <section class="wide"><h2>Daily cost (last 30 days, by service)</h2><div id="daily-chart" class="empty">Loading…</div><div id="daily-legend" class="legend"></div></section>
-      <section><h2>Monthly cost</h2><div id="monthly-chart" class="empty">Loading…</div></section>
+      <section><h2>Monthly cost</h2><div id="monthly-chart" class="empty">Loading…</div><div id="monthly-legend" class="legend"></div></section>
       <section><h2>Month to date by service</h2><div id="donut" class="empty">Loading…</div></section>
     </div>
     <p class="muted" id="cost-meta"></p>
@@ -143,12 +143,19 @@ function niceMax(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
 }
 function axis(w, h, pad, max) {
+  // Whole-number steps get no decimals; fractional steps (e.g. 2.5) keep two so labels stay exact.
+  const digits = Number.isInteger(max / 4) ? 0 : 2;
   let s = '';
   for (let i = 0; i <= 4; i++) {
     const y = pad.t + (h - pad.t - pad.b) * (1 - i / 4);
-    s += `<line class="grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}"/><text x="${pad.l - 6}" y="${y + 4}" text-anchor="end">${esc(money(max * i / 4, max < 10 ? 2 : 0))}</text>`;
+    s += `<line class="grid-line" x1="${pad.l}" x2="${w - pad.r}" y1="${y}" y2="${y}"/><text x="${pad.l - 6}" y="${y + 4}" text-anchor="end">${esc(money(max * i / 4, digits))}</text>`;
   }
   return s;
+}
+function monthLabel(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString(undefined, { month: 'short', timeZone: 'UTC' });
+  return m === 1 ? `${name} ${y}` : name;
 }
 function stackedBars(el, labels, series, { height = 260, labelEvery = 1, hatchLast = false } = {}) {
   const w = Math.max(el.clientWidth, 320), h = height, pad = { t: 10, r: 10, b: 26, l: 64 };
@@ -185,7 +192,7 @@ function donut(el, items) {
     svg += `<path d="M${p(a0, r)} A${r},${r} 0 ${large} 1 ${p(a1, r)} L${p(a1, ri)} A${ri},${ri} 0 ${large} 0 ${p(a0, ri)} Z" fill="${x.color}"><title>${esc(x.name)}: ${esc(money(x.value))} (${(frac * 100).toFixed(1)}%)</title></path>`;
     a0 = a1;
   });
-  svg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" style="font-size:13px;font-weight:600;fill:var(--text)">${esc(money(total, 0))}</text></svg>`;
+  svg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" style="font-size:13px;font-weight:600;fill:var(--text)">${esc(money(total, total < 100 ? 2 : 0))}</text></svg>`;
   el.className = '';
   el.innerHTML = `<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">${svg}<div class="legend" style="flex-direction:column">${items.map((x) => `<span><i style="background:${x.color}"></i>${esc(x.name)} · ${esc(money(x.value))}</span>`).join('')}</div></div>`;
 }
@@ -230,8 +237,10 @@ function renderCosts(c) {
   } else { $('daily-chart').textContent = 'No data'; }
 
   if (r.monthly.length) {
-    stackedBars($('monthly-chart'), r.monthly.map((m) => m.month + (m.partial ? '*' : '')), seriesFor(names, topNames, color, r.monthly),
+    const mSeries = seriesFor(names, topNames, color, r.monthly);
+    stackedBars($('monthly-chart'), r.monthly.map((m) => monthLabel(m.month) + (m.partial ? '*' : '')), mSeries,
       { height: 220, hatchLast: r.monthly.at(-1)?.partial });
+    $('monthly-legend').innerHTML = mSeries.filter((s) => s.values.some((v) => v > 0)).map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('');
   } else { $('monthly-chart').textContent = 'No data'; }
 
   const mtd = r.services.filter((s) => s.month_to_date > 0);

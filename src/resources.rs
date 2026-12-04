@@ -435,26 +435,42 @@ pub async fn scan(base: &SdkConfig, regions: Option<Vec<String>>) -> Result<Reso
         report.errors.extend(r.errors);
     }
 
-    // S3 is global: one ListBuckets call returns every bucket with its region.
-    match aws_sdk_s3::Client::new(base).list_buckets().send().await {
-        Ok(p) => {
-            report.buckets = p
-                .buckets()
-                .iter()
-                .map(|b| Bucket {
-                    name: b.name().unwrap_or_default().into(),
-                    region: b.bucket_region().map(str::to_string),
-                    created: b
-                        .creation_date()
-                        .and_then(|t| t.fmt(DateTimeFormat::DateTime).ok()),
-                })
-                .collect();
+    // S3 is global. ListBuckets only returns each bucket's region when the request is paginated
+    // (MaxBuckets / ContinuationToken), so always page through it.
+    let s3 = aws_sdk_s3::Client::new(base);
+    let mut token: Option<String> = None;
+    loop {
+        match s3
+            .list_buckets()
+            .max_buckets(1000)
+            .set_continuation_token(token.take())
+            .send()
+            .await
+        {
+            Ok(p) => {
+                report.buckets.extend(p.buckets().iter().map(|b| {
+                    Bucket {
+                        name: b.name().unwrap_or_default().into(),
+                        region: b.bucket_region().map(str::to_string),
+                        created: b
+                            .creation_date()
+                            .and_then(|t| t.fmt(DateTimeFormat::DateTime).ok()),
+                    }
+                }));
+                token = p.continuation_token().map(str::to_string);
+                if token.is_none() {
+                    break;
+                }
+            }
+            Err(e) => {
+                report.errors.push(ScanError {
+                    region: "global".into(),
+                    service: "S3".into(),
+                    message: short(e),
+                });
+                break;
+            }
         }
-        Err(e) => report.errors.push(ScanError {
-            region: "global".into(),
-            service: "S3".into(),
-            message: short(e),
-        }),
     }
 
     let key = |region: &str, id: &str| (region.to_string(), id.to_string());
